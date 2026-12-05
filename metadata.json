@@ -1,0 +1,6 @@
+{
+  "name": "Pixaco Software - Oferta de Servicios",
+  "description": "Sitio corporativo interactivo de la oferta de servicios de Pixaco Software: Desarrollo de software (Escritorio, Móvil, Web), Ingeniería de Software Empresarial y Consultoría Tecnológica.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

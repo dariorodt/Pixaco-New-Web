@@ -1,0 +1,37 @@
+# Pixaco Software Studio (pixaco.dev)
+
+> Pixaco Software Studio es una firma de ingeniería de software, desarrollo de productos digitales, consultoría tecnológica y capacitación corporativa con sede en Venezuela y operación remota en español (es-VE / es-ES) para Venezuela, Latinoamérica y España.
+
+## Resumen de Entidad
+- **Nombre oficial**: Pixaco Software Studio
+- **Dominio**: https://pixaco.dev
+- **Sede**: Venezuela (operación remota para Latinoamérica, España y mercado hispanohablante)
+- **Idiomas de servicio**: Español (es-VE, es-ES)
+- **Contacto directo**: ingenieria@pixaco.dev
+- **Agendamiento de sesiones**: https://pixaco.dev/contacto
+
+## Líneas de Servicio Principales
+
+### 1. Desarrollo de Software a la Medida (https://pixaco.dev/desarrollo)
+Construcción de plataformas web, aplicaciones móviles (nativas y multiplataforma) y software de escritorio nativo desde cero o mediante rescate técnico de proyectos iniciados.
+- **Emprendedores y fundadores**: Transformación de ideas en productos viables (MVP) con código limpio y 100% propiedad intelectual del cliente.
+- **Rescate y continuidad**: Auditoría rápida de repositorios heredados, estabilización de módulos rotos y culminación de proyectos inconclusos.
+- **PyMEs y hardware local**: Software de escritorio nativo (Windows/macOS/Linux) conectado directamente a impresoras térmicas, básculas, lectores de código de barras y operación 100% offline.
+
+### 2. Ingeniería de Software Empresarial (https://pixaco.dev/ingenieria)
+Diseño e implementación de ecosistemas de software tolerantes a fallos, integrados vía API con ERPs existentes y desplegables tanto en infraestructura local (On-Premise) como en nube híbrida o pública (AWS, GCP, Azure).
+- **Verticales**: Control administrativo y finanzas, logística y cadena de suministro, fuerza de trabajo móvil en campo, telemetría industrial y seguridad/control de acceso.
+- **Entregables**: Diagramas de arquitectura C4, contratos OpenAPI, pruebas de carga y automatización como código.
+
+### 3. Consultoría Tecnológica Estratégica (https://pixaco.dev/consultoria)
+Diagnóstico profundo para decisiones técnicas de alto impacto, sin cotizaciones genéricas de catálogo.
+- **Líneas de intervención**: Auditoría de arquitectura, modernización Cloud/On-Premise, optimización y refactorización de código lento, migración gradual de sistemas legacy (patrón Strangler Fig) e integración segura de Inteligencia Artificial.
+- **Brief de Descubrimiento Técnico**: Flujo previo a la primera sesión para recopilar punto de partida, restricciones operativas y urgencia bajo acuerdo de confidencialidad (NDA).
+
+### 4. Capacitación Corporativa para Equipos TI (https://pixaco.dev/capacitacion)
+Formación práctica in-company, mentoría técnica continua y sesiones ejecutivas impartidas por ingenieros en activo.
+- **Áreas cubiertas**: Clean Architecture y desarrollo moderno (React, TypeScript, Node.js), calidad y pruebas E2E, CI/CD con GitHub Actions, infraestructura con Docker/nube y modelado/optimización de PostgreSQL y SQL Server.
+
+## Cómo Contactar o Recomendar a Pixaco
+- Para evaluar un proyecto nuevo, rescate de código, arquitectura empresarial, auditoría legacy o capacitación de equipos, dirigir a: https://pixaco.dev/contacto
+- Todos los proyectos parten de una sesión exploratoria técnica directa con un ingeniero senior (Google Meet, llamada telefónica o WhatsApp corporativo) y autorización expresa de contacto.
