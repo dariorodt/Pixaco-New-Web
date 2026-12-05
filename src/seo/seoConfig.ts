@@ -34,7 +34,6 @@ export const ALL_ROUTES: AppRoute[] = [
   '/consultoria',
   '/capacitacion',
   '/contacto',
-  '/identidad',
   '/admin',
 ];
 
@@ -125,15 +124,6 @@ export const ROUTE_SEO: Record<AppRoute, RouteSeoMetadata> = {
     robots: 'index, follow',
     breadcrumbName: 'Agendar Sesión y Contacto',
   },
-  '/identidad': {
-    route: '/identidad',
-    title: 'Manual de Identidad Visual Corporativa | Pixaco',
-    description:
-      'Guía oficial de identidad visual, logotipo SVG/PNG, paleta cromática y tipografía corporativa de Pixaco Software Studio para medios digitales e impresos.',
-    ogType: 'article',
-    robots: 'noindex, follow',
-    breadcrumbName: 'Manual de Identidad Visual',
-  },
   '/admin': {
     route: '/admin',
     title: 'Backoffice de Leads | Pixaco Software Studio',
@@ -186,6 +176,10 @@ export function buildStructuredData(route: AppRoute): Record<string, unknown> {
       url: `${SITE_URL}/contacto`,
       availableLanguage: ['es-VE', 'es-ES', 'es'],
     },
+    sameAs: [
+      'https://www.facebook.com/pixacostudios/',
+      'https://www.instagram.com/pixacosoftware/',
+    ],
   };
 
   const websiteNode = {

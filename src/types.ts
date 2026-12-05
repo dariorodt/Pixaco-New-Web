@@ -5,7 +5,6 @@ export type AppRoute =
   | '/consultoria'
   | '/capacitacion'
   | '/contacto'
-  | '/identidad'
   | '/admin';
 
 export type ServiceFocus =

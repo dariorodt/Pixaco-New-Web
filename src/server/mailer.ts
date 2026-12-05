@@ -13,7 +13,7 @@ function escapeHtml(value: string | null | undefined): string {
 
 export type EmailDispatchResult = {
   status: 'sent' | 'skipped' | 'failed';
-  provider?: 'resend' | 'smtp';
+  provider?: 'smtp';
 };
 
 function buildTeamEmailBody(lead: LeadRecord): { subject: string; text: string; html: string } {
@@ -90,63 +90,18 @@ function buildTeamEmailBody(lead: LeadRecord): { subject: string; text: string; 
 
 export async function notifyNewLead(lead: LeadRecord): Promise<EmailDispatchResult> {
   const notifyTo = process.env.MAIL_NOTIFY_TO?.trim() || 'ingenieria@pixaco.dev';
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
-  const smtpHost = process.env.SMTP_HOST?.trim();
   const smtpUser = process.env.SMTP_USER?.trim();
   const smtpPass = process.env.SMTP_PASS?.trim();
+  const smtpHost = process.env.SMTP_HOST?.trim() || 'mail.privateemail.com';
 
-  if (!resendApiKey && (!smtpHost || !smtpUser || !smtpPass)) {
+  if (!smtpUser || !smtpPass) {
     return { status: 'skipped' };
   }
 
   const teamMail = buildTeamEmailBody(lead);
 
-  if (resendApiKey) {
-    try {
-      const from = process.env.RESEND_FROM?.trim() || 'Pixaco Ingeniería <ingenieria@pixaco.dev>';
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [notifyTo],
-          reply_to: lead.email,
-          subject: teamMail.subject,
-          text: teamMail.text,
-          html: teamMail.html,
-        }),
-      });
-
-      if (!response.ok) {
-        return { status: 'failed', provider: 'resend' };
-      }
-
-      // Best-effort confirmation to applicant
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from,
-          to: [lead.email],
-          subject: `Confirmación de solicitud ${lead.referenceCode} — Pixaco Software Studio`,
-          text: `Hola ${lead.name},\n\nHemos recibido correctamente tu solicitud (${lead.referenceCode}) para ${lead.serviceFocus}.\nUn ingeniero senior de Pixaco revisará el contexto técnico y se pondrá en contacto en menos de 24 horas hábiles.\n\nPixaco Software Studio\ningenieria@pixaco.dev`,
-        }),
-      }).catch(() => undefined);
-
-      return { status: 'sent', provider: 'resend' };
-    } catch {
-      return { status: 'failed', provider: 'resend' };
-    }
-  }
-
   try {
-    const port = Number(process.env.SMTP_PORT || 587);
+    const port = Number(process.env.SMTP_PORT || 465);
     const transporter = nodemailer.createTransport({
       host: smtpHost,
       port,
@@ -157,7 +112,7 @@ export async function notifyNewLead(lead: LeadRecord): Promise<EmailDispatchResu
       },
     });
 
-    const from = process.env.SMTP_FROM?.trim() || smtpUser!;
+    const from = process.env.SMTP_FROM?.trim() || `Pixaco Ingeniería <${smtpUser}>`;
     await transporter.sendMail({
       from,
       to: notifyTo,
@@ -166,6 +121,16 @@ export async function notifyNewLead(lead: LeadRecord): Promise<EmailDispatchResu
       text: teamMail.text,
       html: teamMail.html,
     });
+
+    // Best-effort confirmation to applicant
+    await transporter
+      .sendMail({
+        from,
+        to: lead.email,
+        subject: `Confirmación de solicitud ${lead.referenceCode} — Pixaco Software Studio`,
+        text: `Hola ${lead.name},\n\nHemos recibido correctamente tu solicitud (${lead.referenceCode}) para ${lead.serviceFocus}.\nUn ingeniero senior de Pixaco revisará el contexto técnico y se pondrá en contacto en menos de 24 horas hábiles.\n\nPixaco Software Studio\ningenieria@pixaco.dev`,
+      })
+      .catch(() => undefined);
 
     return { status: 'sent', provider: 'smtp' };
   } catch {
