@@ -442,8 +442,8 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[pixaco-server] Listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'})`);
+  httpServer.listen(PORT, 'localhost', () => {
+    console.log(`[pixaco-server] Listening on http://localhost:${PORT} (${IS_PROD ? 'production' : 'development'})`);
   });
 }
 
