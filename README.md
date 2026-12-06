@@ -1,6 +1,6 @@
 # Pixaco Software Studio (`pixaco.dev`)
 
-Sitio web corporativo, plataforma de captación técnica y Backoffice privada de leads (`/admin`) construida con **React + Vite (pre-renderizado estático SEO/GEO)** y backend unificado en **Node.js + Express + SQLite (`node:sqlite`)**.
+Sitio web corporativo, plataforma de captación técnica y Backoffice privada de leads (`/admin`) construida con **React + Vite (pre-renderizado estático SEO/GEO)** y backend unificado en **Node.js + Express + MariaDB**.
 
 ---
 
@@ -10,7 +10,7 @@ Sitio web corporativo, plataforma de captación técnica y Backoffice privada de
    ```bash
    npm install
    ```
-2. Inicia el servidor de desarrollo (puerto `3000`):
+2. Configura las variables `MYSQL_*` en `.env` y luego inicia el servidor de desarrollo (puerto `3000`):
    ```bash
    npm run dev
    ```
@@ -22,12 +22,17 @@ Sitio web corporativo, plataforma de captación técnica y Backoffice privada de
 
 ---
 
-## Variables de entorno (opcionales)
+## Variables de entorno
 
-Ninguna variable es obligatoria para que el sitio y la Backoffice funcionen:
+La aplicación requiere conexión a MariaDB. Configura estas variables en `.env` localmente o en el panel de Node.js del hosting:
 
 | Variable | Uso | Ejemplo |
 | :--- | :--- | :--- |
+| `MYSQL_HOST` | Host de MariaDB | `127.0.0.1` |
+| `MYSQL_PORT` | Puerto de MariaDB | `3306` |
+| `MYSQL_DATABASE` | Nombre de la base de datos | `pixaco` |
+| `MYSQL_USER` | Usuario de la base de datos | `pixaco_user` |
+| `MYSQL_PASSWORD` | Contraseña de la base de datos | `********` |
 | `NODE_ENV` | Modo de ejecución en servidor | `production` |
 | `ADMIN_PASSCODE` | Contraseña fija para `/admin` *(si no se define, se configura la primera vez desde la UI de `/admin`)* | `mi-clave-segura` |
 | `MAIL_NOTIFY_TO` | Correo receptor de avisos de nuevos leads | `ingenieria@pixaco.dev` |
@@ -37,21 +42,20 @@ Ninguna variable es obligatoria para que el sitio y la Backoffice funcionen:
 | `SMTP_PASS` | Contraseña del buzón SMTP | `********` |
 | `SMTP_FROM` | Remitente visible en los correos | `Pixaco Ingeniería <ingenieria@pixaco.dev>` |
 
-Puedes usar `.env.example` como referencia si ejecutas con archivo `.env`, o cargar estas variables directamente en el panel de Node.js de tu hosting.
+Puedes usar `.env.example` como referencia, completando las credenciales de MariaDB para tu entorno.
 
 ---
 
 ## Despliegue manual en Namecheap Shared Hosting (cPanel)
 
 ### Requisito previo
-En **cPanel → Setup Node.js App**, confirma que tu servidor tiene disponible **Node.js 22.x** (necesario para el módulo nativo `node:sqlite` incluido desde Node 22).
+En **cPanel → Setup Node.js App**, selecciona una versión compatible de Node.js (se recomienda **Node.js 22.x o superior**).
 
 ### 1. Compilar el proyecto en tu máquina local
-Antes de empaquetar, genera el frontend pre-renderizado (`dist/`) y compila el servidor a JavaScript (`dist-server/server.js`):
+Antes de empaquetar, genera el frontend pre-renderizado (`dist/`) y el servidor en formato ESM (`server/server.js`):
 
 ```bash
 npm run build
-npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.js
 ```
 
 ### 2. Preparar el archivo `.zip`
@@ -59,10 +63,10 @@ Comprime el contenido del proyecto **excluyendo** estas carpetas para no subir a
 
 - ❌ Excluir `node_modules/`
 - ❌ Excluir `.git/`
-- ❌ Excluir `data/` *(contiene `pixaco.db` con tus leads y notas en el servidor)*
+- ❌ Excluir `data/` *(contiene la base SQLite local antigua; producción usa MariaDB)*
 - ❌ Excluir `.env` *(si lo usas localmente)*
 
-Asegúrate de **sí incluir**: `dist/`, `dist-server/`, `public/`, `package.json` y `package-lock.json` (si existe).
+Asegúrate de **sí incluir**: `dist/`, `server/server.js`, `public/`, `package.json` y `package-lock.json` (si existe).
 
 ### 3. Configurar la aplicación en cPanel (primera vez)
 1. En **cPanel → Setup Node.js App → Create Application**:
@@ -70,8 +74,8 @@ Asegúrate de **sí incluir**: `dist/`, `dist-server/`, `public/`, `package.json
    - **Application mode:** `Production`
    - **Application root:** `pixaco-app` *(carpeta fuera de `public_html`)*
    - **Application URL:** `pixaco.dev`
-   - **Application startup file:** `dist-server/server.js`
-2. En la sección **Environment variables** de esa misma pantalla agrega `NODE_ENV=production` y, si deseas avisos por correo o clave fija, `ADMIN_PASSCODE`, `MAIL_NOTIFY_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM`.
+   - **Application startup file:** `server/server.js`
+2. En **Environment variables**, agrega `NODE_ENV=production` y las variables `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER` y `MYSQL_PASSWORD`. Configura también, si aplica, `ADMIN_PASSCODE`, `MAIL_NOTIFY_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM`.
 3. Guarda la aplicación.
 
 ### 4. Subir archivos y arrancar / actualizar

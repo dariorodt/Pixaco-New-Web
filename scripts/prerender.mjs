@@ -32,3 +32,5 @@ for (const route of ALL_ROUTES) {
 
   console.log(`[prerender] Generated static HTML for ${route}`);
 }
+
+fs.rmSync(path.join(rootDir, 'dist-ssr'), { recursive: true, force: true });
