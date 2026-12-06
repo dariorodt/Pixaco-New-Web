@@ -9,6 +9,7 @@ import {
   deleteLead,
   getLeadById,
   getLeadStats,
+  initializeDatabase,
   listLeads,
   updateLeadStatus,
   VALID_LEAD_STATUSES,
@@ -49,6 +50,18 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
     recent.push(now);
     buckets.set(key, recent);
     next();
+  };
+}
+
+function asyncRoute(
+  handler: (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => Promise<void>
+): express.RequestHandler {
+  return (req, res, next) => {
+    void handler(req, res, next).catch(next);
   };
 }
 
@@ -171,7 +184,7 @@ app.post('/api/leads', publicLeadLimiter, async (req, res) => {
       : [];
 
     const hasStructuredContext = brief !== null || trainingTopics.length > 0;
-    const lead = createLead({
+    const lead = await createLead({
       mode,
       serviceFocus: serviceFocusRaw as ServiceFocus,
       sourceRoute,
@@ -217,150 +230,201 @@ app.post('/api/leads', publicLeadLimiter, async (req, res) => {
 });
 
 // Admin authentication endpoints
-app.get('/api/admin/auth/status', (_req, res) => {
-  res.json(getAuthBootstrapStatus());
-});
+app.get(
+  '/api/admin/auth/status',
+  asyncRoute(async (_req, res) => {
+    res.json(await getAuthBootstrapStatus());
+  })
+);
 
-app.post('/api/admin/auth/setup', adminAuthLimiter, (req, res) => {
-  const body = req.body as Record<string, unknown>;
-  const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
-  const result = setupInitialAdminPasscode(passcode);
+app.post(
+  '/api/admin/auth/setup',
+  adminAuthLimiter,
+  asyncRoute(async (req, res) => {
+    const body = req.body as Record<string, unknown>;
+    const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
+    const result = await setupInitialAdminPasscode(passcode);
 
-  if (!result.ok) {
-    if (result.reason === 'invalid_length') {
-      res.status(400).json({
-        error: 'La contraseña debe tener entre 8 y 128 caracteres.',
+    if (!result.ok) {
+      if (result.reason === 'invalid_length') {
+        res.status(400).json({
+          error: 'La contraseña debe tener entre 8 y 128 caracteres.',
+        });
+        return;
+      }
+      res.status(409).json({
+        error: 'El acceso administrativo ya está configurado. Inicia sesión con tu clave.',
       });
       return;
     }
-    res.status(409).json({
-      error: 'El acceso administrativo ya está configurado. Inicia sesión con tu clave.',
-    });
-    return;
-  }
 
-  const session = signAdminToken();
-  res.status(201).json(session);
-});
+    const session = signAdminToken();
+    res.status(201).json(session);
+  })
+);
 
-app.post('/api/admin/auth/login', adminAuthLimiter, (req, res) => {
-  const status = getAuthBootstrapStatus();
-  if (status.needsSetup) {
-    res.status(409).json({
-      error: 'Debes configurar la clave de administrador inicial antes de ingresar.',
-      needsSetup: true,
-    });
-    return;
-  }
+app.post(
+  '/api/admin/auth/login',
+  adminAuthLimiter,
+  asyncRoute(async (req, res) => {
+    const status = await getAuthBootstrapStatus();
+    if (status.needsSetup) {
+      res.status(409).json({
+        error: 'Debes configurar la clave de administrador inicial antes de ingresar.',
+        needsSetup: true,
+      });
+      return;
+    }
 
-  const body = req.body as Record<string, unknown>;
-  const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
-  if (!passcode || !verifyAdminCredentials(passcode)) {
-    res.status(401).json({ error: 'Clave de acceso incorrecta.' });
-    return;
-  }
+    const body = req.body as Record<string, unknown>;
+    const passcode = typeof body?.passcode === 'string' ? body.passcode : '';
+    if (!passcode || !(await verifyAdminCredentials(passcode))) {
+      res.status(401).json({ error: 'Clave de acceso incorrecta.' });
+      return;
+    }
 
-  res.json(signAdminToken());
-});
+    res.json(signAdminToken());
+  })
+);
 
 // Protected Backoffice API routes
-app.get('/api/admin/leads', requireAdminAuth, (req, res) => {
-  const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-  const serviceFocus =
-    typeof req.query.serviceFocus === 'string' ? req.query.serviceFocus : undefined;
-  const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+app.get(
+  '/api/admin/leads',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const serviceFocus =
+      typeof req.query.serviceFocus === 'string' ? req.query.serviceFocus : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
 
-  const leads = listLeads({ status, serviceFocus, search });
-  const stats = getLeadStats();
-  res.json({ leads, stats });
-});
+    const [leads, stats] = await Promise.all([
+      listLeads({ status, serviceFocus, search }),
+      getLeadStats(),
+    ]);
+    res.json({ leads, stats });
+  })
+);
 
-app.get('/api/admin/leads/:id', requireAdminAuth, (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Identificador de lead inválido.' });
-    return;
-  }
+app.get(
+  '/api/admin/leads/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de lead inválido.' });
+      return;
+    }
 
-  const lead = getLeadById(id);
-  if (!lead) {
-    res.status(404).json({ error: 'Solicitud no encontrada.' });
-    return;
-  }
+    const lead = await getLeadById(id);
+    if (!lead) {
+      res.status(404).json({ error: 'Solicitud no encontrada.' });
+      return;
+    }
 
-  res.json({ lead });
-});
+    res.json({ lead });
+  })
+);
 
-app.patch('/api/admin/leads/:id', requireAdminAuth, (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Identificador de lead inválido.' });
-    return;
-  }
+app.patch(
+  '/api/admin/leads/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de lead inválido.' });
+      return;
+    }
 
-  const body = req.body as Record<string, unknown>;
-  const status = typeof body?.status === 'string' ? body.status : '';
-  if (!VALID_LEAD_STATUSES.includes(status as LeadStatus)) {
-    res.status(400).json({ error: 'Estado de seguimiento inválido.' });
-    return;
-  }
+    const body = req.body as Record<string, unknown>;
+    const status = typeof body?.status === 'string' ? body.status : '';
+    if (!VALID_LEAD_STATUSES.includes(status as LeadStatus)) {
+      res.status(400).json({ error: 'Estado de seguimiento inválido.' });
+      return;
+    }
 
-  const updated = updateLeadStatus(id, status as LeadStatus);
-  if (!updated) {
-    res.status(404).json({ error: 'Solicitud no encontrada.' });
-    return;
-  }
+    const updated = await updateLeadStatus(id, status as LeadStatus);
+    if (!updated) {
+      res.status(404).json({ error: 'Solicitud no encontrada.' });
+      return;
+    }
 
-  res.json({ lead: updated, stats: getLeadStats() });
-});
+    res.json({ lead: updated, stats: await getLeadStats() });
+  })
+);
 
-app.post('/api/admin/leads/:id/notes', requireAdminAuth, (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Identificador de lead inválido.' });
-    return;
-  }
+app.post(
+  '/api/admin/leads/:id/notes',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de lead inválido.' });
+      return;
+    }
 
-  const body = req.body as Record<string, unknown>;
-  const author = cleanString(body?.author, 80) || 'Equipo Pixaco';
-  const note = cleanString(body?.note, 2000);
-  if (!note) {
-    res.status(400).json({ error: 'Escribe una nota técnica antes de guardar.' });
-    return;
-  }
+    const body = req.body as Record<string, unknown>;
+    const author = cleanString(body?.author, 80) || 'Equipo Pixaco';
+    const note = cleanString(body?.note, 2000);
+    if (!note) {
+      res.status(400).json({ error: 'Escribe una nota técnica antes de guardar.' });
+      return;
+    }
 
-  const createdNote = addLeadNote(id, author, note);
-  if (!createdNote) {
-    res.status(404).json({ error: 'Solicitud no encontrada.' });
-    return;
-  }
+    const createdNote = await addLeadNote(id, author, note);
+    if (!createdNote) {
+      res.status(404).json({ error: 'Solicitud no encontrada.' });
+      return;
+    }
 
-  const lead = getLeadById(id);
-  res.status(201).json({ note: createdNote, lead });
-});
+    const lead = await getLeadById(id);
+    res.status(201).json({ note: createdNote, lead });
+  })
+);
 
-app.delete('/api/admin/leads/:id', requireAdminAuth, (req, res) => {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Identificador de lead inválido.' });
-    return;
-  }
+app.delete(
+  '/api/admin/leads/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de lead inválido.' });
+      return;
+    }
 
-  const deleted = deleteLead(id);
-  if (!deleted) {
-    res.status(404).json({ error: 'Solicitud no encontrada.' });
-    return;
-  }
+    const deleted = await deleteLead(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Solicitud no encontrada.' });
+      return;
+    }
 
-  res.json({ deleted: true, stats: getLeadStats() });
-});
+    res.json({ deleted: true, stats: await getLeadStats() });
+  })
+);
 
 // Reject unknown API endpoints explicitly
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint no encontrado.' });
 });
 
+app.use(
+  '/api',
+  (
+    err: unknown,
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    console.error(`[api] ${req.method} ${req.path} failed:`, err);
+    res.status(500).json({ error: 'Error interno del servidor.' });
+  }
+);
+
 async function startServer() {
+  await initializeDatabase();
   const httpServer = http.createServer(app);
 
   if (!IS_PROD) {

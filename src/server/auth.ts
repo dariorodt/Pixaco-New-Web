@@ -37,42 +37,45 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-export function getAuthBootstrapStatus(): {
+export async function getAuthBootstrapStatus(): Promise<{
   configuredViaEnv: boolean;
   needsSetup: boolean;
-} {
+}> {
   if (getEnvAdminPasscode().length > 0) {
     return { configuredViaEnv: true, needsSetup: false };
   }
-  const hasDbHash = getAdminPasswordHash() !== null;
+  const hasDbHash = (await getAdminPasswordHash()) !== null;
   return {
     configuredViaEnv: false,
     needsSetup: !hasDbHash,
   };
 }
 
-export function verifyAdminCredentials(passcode: string): boolean {
+export async function verifyAdminCredentials(passcode: string): Promise<boolean> {
   const envPasscode = getEnvAdminPasscode();
   if (envPasscode.length > 0) {
     return timingSafeStringEqual(passcode, envPasscode);
   }
-  const dbHash = getAdminPasswordHash();
+  const dbHash = await getAdminPasswordHash();
   if (!dbHash) return false;
   return verifyPasscodeHash(passcode, dbHash);
 }
 
-export function setupInitialAdminPasscode(passcode: string): {
+export async function setupInitialAdminPasscode(passcode: string): Promise<{
   ok: boolean;
   reason?: 'already_configured' | 'invalid_length';
-} {
-  if (getEnvAdminPasscode().length > 0 || getAdminPasswordHash() !== null) {
+}> {
+  if (
+    getEnvAdminPasscode().length > 0 ||
+    (await getAdminPasswordHash()) !== null
+  ) {
     return { ok: false, reason: 'already_configured' };
   }
   if (passcode.length < 8 || passcode.length > 128) {
     return { ok: false, reason: 'invalid_length' };
   }
   const hashed = hashPasscode(passcode);
-  const claimed = claimAdminPasswordHash(hashed);
+  const claimed = await claimAdminPasswordHash(hashed);
   if (!claimed) {
     return { ok: false, reason: 'already_configured' };
   }

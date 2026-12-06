@@ -1,8 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import {
+  createPool,
+  type ResultSetHeader,
+  type RowDataPacket,
+} from 'mysql2/promise';
+import type {
   LeadNoteRecord,
   LeadRecord,
   LeadStats,
@@ -11,60 +13,84 @@ import {
   ServiceFocus,
 } from '../types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'pixaco.db');
+function requiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const mysqlPort = Number(process.env.MYSQL_PORT || 3306);
+if (!Number.isInteger(mysqlPort) || mysqlPort < 1 || mysqlPort > 65535) {
+  throw new Error('MYSQL_PORT must be a valid TCP port.');
+}
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+export const pool = createPool({
+  host: requiredEnv('MYSQL_HOST'),
+  port: mysqlPort,
+  database: requiredEnv('MYSQL_DATABASE'),
+  user: requiredEnv('MYSQL_USER'),
+  password: process.env.MYSQL_PASSWORD || '',
+  waitForConnections: true,
+  connectionLimit: 5,
+  queueLimit: 0,
+  charset: 'utf8mb4',
+});
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS leads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    reference_code TEXT NOT NULL UNIQUE,
-    mode TEXT NOT NULL,
-    service_focus TEXT NOT NULL,
-    source_route TEXT NOT NULL DEFAULT '/',
-    preferred_day TEXT,
-    preferred_slot TEXT,
-    timezone TEXT,
-    channel TEXT,
-    name TEXT NOT NULL,
-    role TEXT,
-    company TEXT,
-    email TEXT NOT NULL,
-    phone TEXT,
-    message TEXT,
-    context_summary TEXT,
-    context_json TEXT,
-    authorized_at TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'nuevo',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
+export async function initializeDatabase(): Promise<void> {
+  const schema = [
+    `CREATE TABLE IF NOT EXISTS leads (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      reference_code VARCHAR(20) NOT NULL UNIQUE,
+      mode VARCHAR(20) NOT NULL,
+      service_focus VARCHAR(100) NOT NULL,
+      source_route VARCHAR(64) NOT NULL DEFAULT '/',
+      preferred_day VARCHAR(32) NULL,
+      preferred_slot VARCHAR(40) NULL,
+      timezone VARCHAR(80) NULL,
+      channel VARCHAR(20) NULL,
+      name VARCHAR(120) NOT NULL,
+      \`role\` VARCHAR(120) NULL,
+      company VARCHAR(150) NULL,
+      email VARCHAR(160) NOT NULL,
+      phone VARCHAR(50) NULL,
+      message TEXT NULL,
+      context_summary VARCHAR(600) NULL,
+      context_json LONGTEXT NULL,
+      authorized_at VARCHAR(40) NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'nuevo',
+      created_at VARCHAR(40) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL,
+      KEY idx_leads_status (status),
+      KEY idx_leads_service (service_focus),
+      KEY idx_leads_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS lead_notes (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      lead_id INT UNSIGNED NOT NULL,
+      author VARCHAR(80) NOT NULL,
+      note TEXT NOT NULL,
+      created_at VARCHAR(40) NOT NULL,
+      KEY idx_lead_notes_lead_id (lead_id),
+      CONSTRAINT fk_lead_notes_lead
+        FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS admin_config (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+      password_hash VARCHAR(255) NOT NULL,
+      updated_at VARCHAR(40) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  ];
 
-  CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
-  CREATE INDEX IF NOT EXISTS idx_leads_service ON leads(service_focus);
-  CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at DESC);
+  for (const statement of schema) {
+    await pool.query(statement);
+  }
+}
 
-  CREATE TABLE IF NOT EXISTS lead_notes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
-    author TEXT NOT NULL,
-    note TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_lead_notes_lead_id ON lead_notes(lead_id);
-
-  CREATE TABLE IF NOT EXISTS admin_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    password_hash TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-`);
+export async function closeDatabase(): Promise<void> {
+  await pool.end();
+}
 
 export const VALID_LEAD_STATUSES: LeadStatus[] = [
   'nuevo',
@@ -83,7 +109,7 @@ export const VALID_SERVICE_FOCUSES: ServiceFocus[] = [
   'Evaluación General',
 ];
 
-interface RawLeadRow {
+interface RawLeadRow extends RowDataPacket {
   id: number;
   reference_code: string;
   mode: string;
@@ -105,10 +131,10 @@ interface RawLeadRow {
   status: string;
   created_at: string;
   updated_at: string;
-  notes_count?: number;
+  notes_count?: number | string;
 }
 
-interface RawNoteRow {
+interface RawNoteRow extends RowDataPacket {
   id: number;
   lead_id: number;
   author: string;
@@ -153,7 +179,8 @@ function mapLeadRow(row: RawLeadRow): LeadRecord {
       : 'nuevo',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    notesCount: typeof row.notes_count === 'number' ? row.notes_count : undefined,
+    notesCount:
+      row.notes_count === undefined ? undefined : Number(row.notes_count),
   };
 }
 
@@ -169,8 +196,16 @@ function mapNoteRow(row: RawNoteRow): LeadNoteRecord {
 
 function generateReferenceCode(): string {
   const year = new Date().getFullYear();
-  const suffix = crypto.randomInt(1000, 9999);
-  return `PX-${year}-${suffix}`;
+  return `PX-${year}-${crypto.randomInt(1000, 9999)}`;
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'ER_DUP_ENTRY'
+  );
 }
 
 export interface CreateLeadInput {
@@ -192,38 +227,22 @@ export interface CreateLeadInput {
   authorizedAt: string;
 }
 
-const insertLeadStmt = db.prepare(`
-  INSERT INTO leads (
-    reference_code, mode, service_focus, source_route,
-    preferred_day, preferred_slot, timezone, channel,
-    name, role, company, email, phone, message,
-    context_summary, context_json, authorized_at, status,
-    created_at, updated_at
-  ) VALUES (
-    ?, ?, ?, ?,
-    ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, 'nuevo',
-    ?, ?
-  )
-`);
-
-const checkRefStmt = db.prepare('SELECT id FROM leads WHERE reference_code = ? LIMIT 1');
-
-export function createLead(input: CreateLeadInput): LeadRecord {
+export async function createLead(input: CreateLeadInput): Promise<LeadRecord> {
   const now = new Date().toISOString();
-  let referenceCode = generateReferenceCode();
-
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const existing = checkRefStmt.get(referenceCode);
-    if (!existing) break;
-    referenceCode = `PX-${new Date().getFullYear()}-${crypto.randomInt(10000, 99999)}`;
-  }
-
   const contextJson = input.context ? JSON.stringify(input.context) : null;
-
-  const result = insertLeadStmt.run(
-    referenceCode,
+  const insertSql = `
+    INSERT INTO leads (
+      reference_code, mode, service_focus, source_route,
+      preferred_day, preferred_slot, timezone, channel,
+      name, \`role\`, company, email, phone, message,
+      context_summary, context_json, authorized_at, status,
+      created_at, updated_at
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nuevo', ?, ?
+    )
+  `;
+  const values = [
+    '',
     input.mode,
     input.serviceFocus,
     input.sourceRoute,
@@ -241,25 +260,37 @@ export function createLead(input: CreateLeadInput): LeadRecord {
     contextJson,
     input.authorizedAt,
     now,
-    now
-  );
+    now,
+  ];
 
-  const created = getLeadById(Number(result.lastInsertRowid));
-  if (!created) {
-    throw new Error('Failed to load newly created lead');
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const referenceCode = generateReferenceCode();
+    values[0] = referenceCode;
+    try {
+      const [result] = await pool.execute<ResultSetHeader>(insertSql, values);
+      const created = await getLeadById(Number(result.insertId));
+      if (!created) {
+        throw new Error('Failed to load newly created lead.');
+      }
+      return created;
+    } catch (error) {
+      if (isDuplicateKeyError(error)) continue;
+      throw error;
+    }
   }
-  return created;
+
+  throw new Error('Failed to generate a unique lead reference code.');
 }
 
 function escapeLikePattern(term: string): string {
-  return term.replace(/[\\%_]/g, '\\$&');
+  return term.replace(/[!%_]/g, '!$&');
 }
 
-export function listLeads(filters?: {
+export async function listLeads(filters?: {
   status?: string;
   serviceFocus?: string;
   search?: string;
-}): LeadRecord[] {
+}): Promise<LeadRecord[]> {
   const clauses: string[] = [];
   const params: (string | number)[] = [];
 
@@ -280,72 +311,77 @@ export function listLeads(filters?: {
   if (filters?.search && filters.search.trim().length > 0) {
     const pattern = `%${escapeLikePattern(filters.search.trim())}%`;
     clauses.push(
-      `(l.reference_code LIKE ? ESCAPE '\\' OR l.name LIKE ? ESCAPE '\\' OR COALESCE(l.company, '') LIKE ? ESCAPE '\\' OR l.email LIKE ? ESCAPE '\\')`
+      `(l.reference_code LIKE ? ESCAPE '!' OR l.name LIKE ? ESCAPE '!' OR COALESCE(l.company, '') LIKE ? ESCAPE '!' OR l.email LIKE ? ESCAPE '!')`
     );
     params.push(pattern, pattern, pattern, pattern);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const [rows] = await pool.execute<RawLeadRow[]>(
+    `
+      SELECT l.*,
+        (SELECT COUNT(*) FROM lead_notes n WHERE n.lead_id = l.id) AS notes_count
+      FROM leads l
+      ${whereSql}
+      ORDER BY l.created_at DESC
+      LIMIT 250
+    `,
+    params
+  );
 
-  const stmt = db.prepare(`
-    SELECT l.*, COUNT(n.id) AS notes_count
-    FROM leads l
-    LEFT JOIN lead_notes n ON n.lead_id = l.id
-    ${whereSql}
-    GROUP BY l.id
-    ORDER BY l.created_at DESC
-    LIMIT 250
-  `);
-
-  const rows = stmt.all(...params) as unknown as RawLeadRow[];
   return rows.map(mapLeadRow);
 }
 
-const getLeadStmt = db.prepare('SELECT * FROM leads WHERE id = ? LIMIT 1');
-const getLeadNotesStmt = db.prepare(
-  'SELECT * FROM lead_notes WHERE lead_id = ? ORDER BY created_at DESC, id DESC'
-);
-
-export function getLeadById(id: number): LeadRecord | null {
-  const row = getLeadStmt.get(id) as unknown as RawLeadRow | undefined;
+export async function getLeadById(id: number): Promise<LeadRecord | null> {
+  const [rows] = await pool.execute<RawLeadRow[]>(
+    'SELECT * FROM leads WHERE id = ? LIMIT 1',
+    [id]
+  );
+  const row = rows[0];
   if (!row) return null;
-  const noteRows = getLeadNotesStmt.all(id) as unknown as RawNoteRow[];
+
+  const [noteRows] = await pool.execute<RawNoteRow[]>(
+    'SELECT * FROM lead_notes WHERE lead_id = ? ORDER BY created_at DESC, id DESC',
+    [id]
+  );
   const mapped = mapLeadRow(row);
   mapped.notes = noteRows.map(mapNoteRow);
   mapped.notesCount = mapped.notes.length;
   return mapped;
 }
 
-const updateStatusStmt = db.prepare(
-  'UPDATE leads SET status = ?, updated_at = ? WHERE id = ?'
-);
-
-export function updateLeadStatus(id: number, status: LeadStatus): LeadRecord | null {
-  const now = new Date().toISOString();
-  const res = updateStatusStmt.run(status, now, id);
-  if (res.changes === 0) return null;
+export async function updateLeadStatus(
+  id: number,
+  status: LeadStatus
+): Promise<LeadRecord | null> {
+  const [result] = await pool.execute<ResultSetHeader>(
+    'UPDATE leads SET status = ?, updated_at = ? WHERE id = ?',
+    [status, new Date().toISOString(), id]
+  );
+  if (result.affectedRows === 0) return null;
   return getLeadById(id);
 }
 
-const insertNoteStmt = db.prepare(
-  'INSERT INTO lead_notes (lead_id, author, note, created_at) VALUES (?, ?, ?, ?)'
-);
-const touchLeadStmt = db.prepare('UPDATE leads SET updated_at = ? WHERE id = ?');
-
-export function addLeadNote(
+export async function addLeadNote(
   leadId: number,
   author: string,
   note: string
-): LeadNoteRecord | null {
-  const exists = getLeadStmt.get(leadId);
-  if (!exists) return null;
+): Promise<LeadNoteRecord | null> {
+  const [leadRows] = await pool.execute<RowDataPacket[]>(
+    'SELECT id FROM leads WHERE id = ? LIMIT 1',
+    [leadId]
+  );
+  if (!leadRows[0]) return null;
 
   const now = new Date().toISOString();
-  const res = insertNoteStmt.run(leadId, author, note, now);
-  touchLeadStmt.run(now, leadId);
+  const [result] = await pool.execute<ResultSetHeader>(
+    'INSERT INTO lead_notes (lead_id, author, note, created_at) VALUES (?, ?, ?, ?)',
+    [leadId, author, note, now]
+  );
+  await pool.execute('UPDATE leads SET updated_at = ? WHERE id = ?', [now, leadId]);
 
   return {
-    id: Number(res.lastInsertRowid),
+    id: Number(result.insertId),
     leadId,
     author,
     note,
@@ -353,31 +389,33 @@ export function addLeadNote(
   };
 }
 
-const deleteLeadStmt = db.prepare('DELETE FROM leads WHERE id = ?');
-
-export function deleteLead(id: number): boolean {
-  const res = deleteLeadStmt.run(id);
-  return res.changes > 0;
+export async function deleteLead(id: number): Promise<boolean> {
+  const [result] = await pool.execute<ResultSetHeader>(
+    'DELETE FROM leads WHERE id = ?',
+    [id]
+  );
+  return result.affectedRows > 0;
 }
 
-const statsStmt = db.prepare(`
-  SELECT
-    COUNT(*) AS total,
-    SUM(CASE WHEN status = 'nuevo' THEN 1 ELSE 0 END) AS nuevos,
-    SUM(CASE WHEN mode = 'schedule' AND status IN ('nuevo', 'en_revision') THEN 1 ELSE 0 END) AS agendados,
-    SUM(CASE WHEN context_json IS NOT NULL AND context_json LIKE '%"brief"%' AND context_json NOT LIKE '%"brief":null%' THEN 1 ELSE 0 END) AS con_brief
-  FROM leads
-`);
-
-export function getLeadStats(): LeadStats {
-  const row = statsStmt.get() as unknown as
-    | {
-        total: number | null;
-        nuevos: number | null;
-        agendados: number | null;
-        con_brief: number | null;
-      }
-    | undefined;
+export async function getLeadStats(): Promise<LeadStats> {
+  const [rows] = await pool.execute<
+    (RowDataPacket & {
+      total: number | string;
+      nuevos: number | string | null;
+      agendados: number | string | null;
+      con_brief: number | string | null;
+    })[]
+  >(
+    `
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'nuevo' THEN 1 ELSE 0 END) AS nuevos,
+        SUM(CASE WHEN mode = 'schedule' AND status IN ('nuevo', 'en_revision') THEN 1 ELSE 0 END) AS agendados,
+        SUM(CASE WHEN context_json IS NOT NULL AND context_json LIKE '%"brief"%' AND context_json NOT LIKE '%"brief":null%' THEN 1 ELSE 0 END) AS con_brief
+      FROM leads
+    `
+  );
+  const row = rows[0];
 
   return {
     total: Number(row?.total || 0),
@@ -387,23 +425,24 @@ export function getLeadStats(): LeadStats {
   };
 }
 
-const getAdminHashStmt = db.prepare(
-  'SELECT password_hash FROM admin_config WHERE id = 1 LIMIT 1'
-);
-const claimAdminHashStmt = db.prepare(
-  'INSERT INTO admin_config (id, password_hash, updated_at) VALUES (1, ?, ?)'
-);
-
-export function getAdminPasswordHash(): string | null {
-  const row = getAdminHashStmt.get() as unknown as { password_hash: string } | undefined;
-  return row?.password_hash ?? null;
+export async function getAdminPasswordHash(): Promise<string | null> {
+  const [rows] = await pool.execute<
+    (RowDataPacket & { password_hash: string })[]
+  >('SELECT password_hash FROM admin_config WHERE id = 1 LIMIT 1');
+  return rows[0]?.password_hash ?? null;
 }
 
-export function claimAdminPasswordHash(passwordHash: string): boolean {
+export async function claimAdminPasswordHash(
+  passwordHash: string
+): Promise<boolean> {
   try {
-    claimAdminHashStmt.run(passwordHash, new Date().toISOString());
+    await pool.execute(
+      'INSERT INTO admin_config (id, password_hash, updated_at) VALUES (1, ?, ?)',
+      [passwordHash, new Date().toISOString()]
+    );
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return false;
+    throw error;
   }
 }
