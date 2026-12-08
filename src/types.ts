@@ -4,6 +4,8 @@ export type AppRoute =
   | '/ingenieria'
   | '/consultoria'
   | '/capacitacion'
+  | '/insights'
+  | '/proyectos'
   | '/contacto'
   | '/admin';
 
@@ -152,4 +154,63 @@ export interface LeadStats {
   nuevos: number;
   agendados: number;
   conBrief: number;
+}
+
+export type InsightFormat = 'articulo' | 'nota';
+
+export interface InsightRecord {
+  id: number;
+  slug: string;
+  title: string;
+  summary: string;
+  format: InsightFormat;
+  serviceFocus: ServiceFocus;
+  body: string;
+  readingTimeMinutes: number;
+  faqs: FaqItem[];
+  published: boolean;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProjectStatus = 'en_progreso' | 'terminado';
+
+export interface ProjectRecord {
+  id: number;
+  slug: string;
+  title: string;
+  clientLabel: string | null;
+  serviceFocus: ServiceFocus;
+  status: ProjectStatus;
+  challenge: string;
+  solution: string;
+  outcome: string;
+  stack: string[];
+  projectUrl: string | null;
+  published: boolean;
+  displayOrder: number;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TestimonialRecord {
+  id: number;
+  quote: string;
+  impactMetric: string | null;
+  authorName: string;
+  authorRole: string;
+  company: string;
+  serviceFocus: ServiceFocus;
+  published: boolean;
+  displayOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicContentPayload {
+  testimonials: TestimonialRecord[];
+  insights: InsightRecord[];
+  projects: ProjectRecord[];
 }

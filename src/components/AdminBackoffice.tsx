@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
+  Briefcase,
   Calendar,
   Check,
   Clock,
   Copy,
   FileText,
   Filter,
+  Inbox,
   KeyRound,
   Loader2,
   Lock,
@@ -14,6 +17,7 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  Quote,
   RefreshCw,
   Search,
   Send,
@@ -24,7 +28,11 @@ import {
   X,
 } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
+import { usePublicContent } from '../context/PublicContentContext';
 import { LeadRecord, LeadStats, LeadStatus, ServiceFocus } from '../types';
+import AdminInsightsManager from './admin/AdminInsightsManager';
+import AdminProjectsManager from './admin/AdminProjectsManager';
+import AdminTestimonialsManager from './admin/AdminTestimonialsManager';
 
 const STATUS_META: Record<
   LeadStatus,
@@ -77,12 +85,15 @@ function formatDateTime(iso: string | null | undefined): string {
 
 export default function AdminBackoffice() {
   const { navigate } = useNavigation();
+  const { refresh: refreshPublicContent } = usePublicContent();
 
   // Auth & bootstrap state (token kept strictly in React memory)
   const [authStatusLoading, setAuthStatusLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [configuredViaEnv, setConfiguredViaEnv] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'leads' | 'insights' | 'projects' | 'testimonials'>('leads');
+  const [contentRefreshSignal, setContentRefreshSignal] = useState(0);
 
   const [passcodeInput, setPasscodeInput] = useState('');
   const [confirmPasscodeInput, setConfirmPasscodeInput] = useState('');
@@ -359,6 +370,12 @@ export default function AdminBackoffice() {
     setTimeout(() => setCopiedEmail(false), 2000);
   };
 
+  const handleSessionExpired = useCallback(() => {
+    setToken(null);
+    setSelectedLead(null);
+    setAuthError('Tu sesión expiró. Ingresa nuevamente.');
+  }, []);
+
   // Unauthenticated View (Initial Setup OR Login Gate)
   if (!token) {
     return (
@@ -485,7 +502,7 @@ export default function AdminBackoffice() {
         </div>
 
         <div className="text-center font-mono text-[11px] text-gray-600">
-          Pixaco Software Studio · Almacenamiento local SQLite en servidor Node.js
+          Pixaco Software Studio · Consola de Administración
         </div>
       </div>
     );
@@ -494,7 +511,7 @@ export default function AdminBackoffice() {
   // Authenticated SaaS Backoffice Workspace
   return (
     <div className="min-h-screen bg-[#0b0f19] text-gray-100 flex flex-col">
-      {/* Workspace Top Bar (2-zone SaaS Header Contract) */}
+      {/* Workspace Top Bar */}
       <header className="sticky top-0 z-30 bg-brand-card border-b border-brand-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -504,17 +521,27 @@ export default function AdminBackoffice() {
             <div className="flex items-center gap-2 text-sm truncate">
               <span className="font-display font-bold text-white">Pixaco</span>
               <span className="text-gray-600">/</span>
-              <span className="font-sans text-gray-300 truncate">Backoffice de Leads</span>
+              <span className="font-sans text-gray-300 truncate">Backoffice</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={fetchLeads}
-              disabled={loadingLeads}
+              onClick={() => {
+                if (activeTab === 'leads') {
+                  void fetchLeads();
+                } else {
+                  setContentRefreshSignal((v) => v + 1);
+                }
+              }}
+              disabled={activeTab === 'leads' && loadingLeads}
               className="px-3 py-1.5 rounded-lg bg-brand-dark border border-brand-border hover:border-brand-primary/60 text-xs font-mono text-gray-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingLeads ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  activeTab === 'leads' && loadingLeads ? 'animate-spin' : ''
+                }`}
+              />
               <span className="hidden sm:inline">Actualizar</span>
             </button>
 
@@ -541,7 +568,68 @@ export default function AdminBackoffice() {
       </header>
 
       <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1">
-        {/* KPI Strip — Flat single-elevation surfaces, tabular-nums */}
+        {/* Workspace Section Switcher */}
+        <nav
+          aria-label="Módulos de Backoffice"
+          className="flex flex-wrap items-center gap-2 border-b border-brand-border pb-4"
+        >
+          {(
+            [
+              { key: 'leads', label: 'Leads', icon: Inbox },
+              { key: 'insights', label: 'Insights', icon: BookOpen },
+              { key: 'projects', label: 'Proyectos y Logros', icon: Briefcase },
+              { key: 'testimonials', label: 'Testimonios', icon: Quote },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                onClick={() => setActiveTab(tab.key)}
+                className={`px-3.5 py-2 rounded-lg text-xs font-display font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-brand-primary/20 text-brand-primary border border-brand-primary/50'
+                    : 'bg-brand-card text-gray-300 border border-brand-border hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {activeTab === 'insights' && (
+          <AdminInsightsManager
+            token={token}
+            onUnauthorized={handleSessionExpired}
+            onPublicContentChanged={() => void refreshPublicContent()}
+            refreshSignal={contentRefreshSignal}
+          />
+        )}
+
+        {activeTab === 'projects' && (
+          <AdminProjectsManager
+            token={token}
+            onUnauthorized={handleSessionExpired}
+            onPublicContentChanged={() => void refreshPublicContent()}
+            refreshSignal={contentRefreshSignal}
+          />
+        )}
+
+        {activeTab === 'testimonials' && (
+          <AdminTestimonialsManager
+            token={token}
+            onUnauthorized={handleSessionExpired}
+            onPublicContentChanged={() => void refreshPublicContent()}
+            refreshSignal={contentRefreshSignal}
+          />
+        )}
+
+        {activeTab === 'leads' && (
+          <>
+            {/* KPI Strip — Flat single-elevation surfaces, tabular-nums */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-brand-card border border-brand-border rounded-lg p-4">
             <span className="font-mono text-[11px] text-gray-400 uppercase tracking-wider block">
@@ -1067,6 +1155,8 @@ export default function AdminBackoffice() {
             </aside>
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
   );

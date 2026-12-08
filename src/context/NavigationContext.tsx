@@ -1,21 +1,39 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { AppRoute, LeadContextData, ServiceFocus } from '../types';
+import {
+  AppRoute,
+  InsightRecord,
+  LeadContextData,
+  ServiceFocus,
+  TestimonialRecord,
+} from '../types';
 import {
   ALL_ROUTES,
   ROUTE_SEO,
+  SITE_URL,
   getCanonicalUrl,
+  getInsightCanonicalUrl,
   buildStructuredData,
+  buildInsightStructuredData,
 } from '../seo/seoConfig';
 
-function parseRouteFromLocation(fallback: AppRoute = '/'): AppRoute {
+interface ParsedLocation {
+  route: AppRoute;
+  insightSlug: string | null;
+}
+
+function parseLocation(fallback: AppRoute = '/'): ParsedLocation {
   if (typeof window === 'undefined') {
-    return fallback;
+    return { route: fallback, insightSlug: null };
   }
-  const path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (ALL_ROUTES.includes(path as AppRoute)) {
-    return path as AppRoute;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  const insightMatch = cleanPath.match(/^\/insights\/([a-z0-9-]+)$/i);
+  if (insightMatch) {
+    return { route: '/insights', insightSlug: insightMatch[1].toLowerCase() };
   }
-  return '/';
+  if (ALL_ROUTES.includes(cleanPath as AppRoute)) {
+    return { route: cleanPath as AppRoute, insightSlug: null };
+  }
+  return { route: '/', insightSlug: null };
 }
 
 function upsertMetaTag(
@@ -57,7 +75,9 @@ function upsertJsonLd(data: Record<string, unknown>) {
 
 interface NavigationContextValue {
   currentRoute: AppRoute;
+  insightSlug: string | null;
   navigate: (route: AppRoute) => void;
+  navigateToInsight: (slug: string) => void;
   leadContext: LeadContextData;
   updateLeadContext: (partial: Partial<LeadContextData>) => void;
   goToConversion: (options: {
@@ -66,9 +86,8 @@ interface NavigationContextValue {
     contextSummary?: string;
     trainingTopics?: string[];
   }) => void;
-  openLogoKit: () => void;
-  isLogoKitOpen: boolean;
-  closeLogoKit: () => void;
+  applyInsightSeo: (insight: InsightRecord) => void;
+  applyHomeTestimonialsSeo: (testimonials: TestimonialRecord[]) => void;
 }
 
 const NavigationContext = createContext<NavigationContextValue | null>(null);
@@ -80,10 +99,9 @@ export function NavigationProvider({
   children: React.ReactNode;
   initialRoute?: AppRoute;
 }) {
-  const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
-    parseRouteFromLocation(initialRoute)
+  const [locationState, setLocationState] = useState<ParsedLocation>(() =>
+    parseLocation(initialRoute)
   );
-  const [isLogoKitOpen, setIsLogoKitOpen] = useState(false);
   const [leadContext, setLeadContext] = useState<LeadContextData>({
     sourceRoute: initialRoute,
     serviceFocus: 'Evaluación General',
@@ -93,7 +111,17 @@ export function NavigationProvider({
     trainingTopics: [],
   });
 
+  const currentRoute = locationState.route;
+  const insightSlug = locationState.insightSlug;
+
   useEffect(() => {
+    if (currentRoute === '/insights' && insightSlug) {
+      const canonical = getInsightCanonicalUrl(insightSlug);
+      upsertCanonical(canonical);
+      upsertMetaTag('property', 'og:url', canonical);
+      return;
+    }
+
     const meta = ROUTE_SEO[currentRoute] || ROUTE_SEO['/'];
     const canonicalUrl = getCanonicalUrl(currentRoute);
 
@@ -108,11 +136,11 @@ export function NavigationProvider({
     upsertMetaTag('name', 'twitter:description', meta.description);
     upsertCanonical(canonicalUrl);
     upsertJsonLd(buildStructuredData(currentRoute));
-  }, [currentRoute]);
+  }, [currentRoute, insightSlug]);
 
   useEffect(() => {
     const onPopState = () => {
-      setCurrentRoute(parseRouteFromLocation());
+      setLocationState(parseLocation());
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
     window.addEventListener('popstate', onPopState);
@@ -127,7 +155,42 @@ export function NavigationProvider({
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    setCurrentRoute(normalized);
+    setLocationState({ route: normalized, insightSlug: null });
+  }, []);
+
+  const navigateToInsight = useCallback((slug: string) => {
+    const cleanSlug = slug.trim().toLowerCase();
+    if (!cleanSlug) return;
+    const targetPath = `/insights/${cleanSlug}`;
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    setLocationState({ route: '/insights', insightSlug: cleanSlug });
+  }, []);
+
+  const applyInsightSeo = useCallback((insight: InsightRecord) => {
+    if (typeof document === 'undefined') return;
+    const fullTitle = `${insight.title} | Insights Pixaco`;
+    const canonicalUrl = `${SITE_URL}/insights/${insight.slug}`;
+    document.title = fullTitle;
+    upsertMetaTag('name', 'description', insight.summary);
+    upsertMetaTag('name', 'robots', 'index, follow');
+    upsertMetaTag('property', 'og:type', 'article');
+    upsertMetaTag('property', 'og:url', canonicalUrl);
+    upsertMetaTag('property', 'og:title', fullTitle);
+    upsertMetaTag('property', 'og:description', insight.summary);
+    upsertMetaTag('name', 'twitter:title', fullTitle);
+    upsertMetaTag('name', 'twitter:description', insight.summary);
+    upsertCanonical(canonicalUrl);
+    upsertJsonLd(buildInsightStructuredData(insight));
+  }, []);
+
+  const applyHomeTestimonialsSeo = useCallback((testimonials: TestimonialRecord[]) => {
+    if (typeof document === 'undefined') return;
+    upsertJsonLd(buildStructuredData('/', { testimonials }));
   }, []);
 
   const updateLeadContext = useCallback((partial: Partial<LeadContextData>) => {
@@ -158,13 +221,14 @@ export function NavigationProvider({
     <NavigationContext.Provider
       value={{
         currentRoute,
+        insightSlug,
         navigate,
+        navigateToInsight,
         leadContext,
         updateLeadContext,
         goToConversion,
-        openLogoKit: () => setIsLogoKitOpen(true),
-        isLogoKitOpen,
-        closeLogoKit: () => setIsLogoKitOpen(false),
+        applyInsightSeo,
+        applyHomeTestimonialsSeo,
       }}
     >
       {children}

@@ -1,4 +1,4 @@
-import { AppRoute, FaqItem } from '../types';
+import { AppRoute, FaqItem, InsightRecord, TestimonialRecord } from '../types';
 import {
   DEVELOPMENT_FAQS,
   ENGINEERING_FAQS,
@@ -33,6 +33,8 @@ export const ALL_ROUTES: AppRoute[] = [
   '/ingenieria',
   '/consultoria',
   '/capacitacion',
+  '/insights',
+  '/proyectos',
   '/contacto',
   '/admin',
 ];
@@ -115,6 +117,24 @@ export const ROUTE_SEO: Record<AppRoute, RouteSeoMetadata> = {
     },
     faqs: TRAINING_FAQS,
   },
+  '/insights': {
+    route: '/insights',
+    title: 'Insights Técnicos y Notas de Ingeniería | Pixaco',
+    description:
+      'Artículos breves con resumen y FAQ más notas técnicas de ingeniería, arquitectura empresarial, modernización legacy y software a medida.',
+    ogType: 'website',
+    robots: 'index, follow',
+    breadcrumbName: 'Insights Técnicos',
+  },
+  '/proyectos': {
+    route: '/proyectos',
+    title: 'Logros y Proyectos de Software | Pixaco Software Studio',
+    description:
+      'Vitrina de proyectos en progreso y entregas terminadas de ingeniería de software, plataformas empresariales, modernización legacy y productos digitales.',
+    ogType: 'website',
+    robots: 'index, follow',
+    breadcrumbName: 'Logros y Proyectos',
+  },
   '/contacto': {
     route: '/contacto',
     title: 'Agendar Sesión Técnica y Contacto Directo | Pixaco',
@@ -126,8 +146,8 @@ export const ROUTE_SEO: Record<AppRoute, RouteSeoMetadata> = {
   },
   '/admin': {
     route: '/admin',
-    title: 'Backoffice de Leads | Pixaco Software Studio',
-    description: 'Consola interna de administración de solicitudes y leads de Pixaco Software Studio.',
+    title: 'Backoffice de Contenidos y Leads | Pixaco Software Studio',
+    description: 'Consola interna de administración de solicitudes, Insights, proyectos y testimonios de Pixaco Software Studio.',
     ogType: 'website',
     robots: 'noindex, nofollow',
     breadcrumbName: 'Backoffice',
@@ -138,10 +158,11 @@ export function getCanonicalUrl(route: AppRoute): string {
   return route === '/' ? `${SITE_URL}/` : `${SITE_URL}${route}`;
 }
 
-export function buildStructuredData(route: AppRoute): Record<string, unknown> {
-  const meta = ROUTE_SEO[route];
-  const canonicalUrl = getCanonicalUrl(route);
+export function getInsightCanonicalUrl(slug: string): string {
+  return `${SITE_URL}/insights/${slug}`;
+}
 
+function buildBaseNodes() {
   const organizationNode = {
     '@type': ['Organization', 'ProfessionalService'],
     '@id': `${SITE_URL}/#organization`,
@@ -191,6 +212,17 @@ export function buildStructuredData(route: AppRoute): Record<string, unknown> {
     publisher: { '@id': `${SITE_URL}/#organization` },
   };
 
+  return { organizationNode, websiteNode };
+}
+
+export function buildStructuredData(
+  route: AppRoute,
+  options?: { testimonials?: TestimonialRecord[] }
+): Record<string, unknown> {
+  const meta = ROUTE_SEO[route];
+  const canonicalUrl = getCanonicalUrl(route);
+  const { organizationNode, websiteNode } = buildBaseNodes();
+
   const breadcrumbItems =
     route === '/'
       ? [
@@ -216,11 +248,14 @@ export function buildStructuredData(route: AppRoute): Record<string, unknown> {
           },
         ];
 
+  const pageType =
+    route === '/insights' || route === '/proyectos' ? 'CollectionPage' : 'WebPage';
+
   const graph: Record<string, unknown>[] = [
     organizationNode,
     websiteNode,
     {
-      '@type': 'WebPage',
+      '@type': pageType,
       '@id': `${canonicalUrl}#webpage`,
       url: canonicalUrl,
       name: meta.title,
@@ -234,6 +269,38 @@ export function buildStructuredData(route: AppRoute): Record<string, unknown> {
       itemListElement: breadcrumbItems,
     },
   ];
+
+  if (route === '/insights') {
+    graph.push({
+      '@type': 'Blog',
+      '@id': `${canonicalUrl}#blog`,
+      url: canonicalUrl,
+      name: 'Insights Técnicos — Pixaco Software Studio',
+      description: meta.description,
+      inLanguage: 'es-VE',
+      publisher: { '@id': `${SITE_URL}/#organization` },
+    });
+  }
+
+  if (route === '/' && options?.testimonials && options.testimonials.length > 0) {
+    for (const item of options.testimonials.slice(0, 8)) {
+      graph.push({
+        '@type': 'Review',
+        itemReviewed: { '@id': `${SITE_URL}/#organization` },
+        author: {
+          '@type': 'Person',
+          name: item.authorName,
+          jobTitle: item.authorRole,
+          worksFor: {
+            '@type': 'Organization',
+            name: item.company,
+          },
+        },
+        reviewBody: item.quote,
+        datePublished: item.createdAt.slice(0, 10),
+      });
+    }
+  }
 
   if (meta.serviceSchema) {
     graph.push({
@@ -289,6 +356,76 @@ export function buildStructuredData(route: AppRoute): Record<string, unknown> {
   };
 }
 
+export function buildInsightStructuredData(insight: InsightRecord): Record<string, unknown> {
+  const canonicalUrl = getInsightCanonicalUrl(insight.slug);
+  const { organizationNode, websiteNode } = buildBaseNodes();
+  const datePublished = (insight.publishedAt || insight.createdAt).slice(0, 10);
+  const dateModified = insight.updatedAt.slice(0, 10);
+
+  const graph: Record<string, unknown>[] = [
+    organizationNode,
+    websiteNode,
+    {
+      '@type': insight.format === 'articulo' ? 'TechArticle' : 'BlogPosting',
+      '@id': `${canonicalUrl}#article`,
+      mainEntityOfPage: canonicalUrl,
+      url: canonicalUrl,
+      headline: insight.title,
+      description: insight.summary,
+      articleSection: insight.serviceFocus,
+      inLanguage: 'es-VE',
+      datePublished,
+      dateModified,
+      author: { '@id': `${SITE_URL}/#organization` },
+      publisher: { '@id': `${SITE_URL}/#organization` },
+      image: OG_IMAGE_URL,
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: 'Inicio',
+          item: `${SITE_URL}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Insights Técnicos',
+          item: `${SITE_URL}/insights`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 3,
+          name: insight.title,
+          item: canonicalUrl,
+        },
+      ],
+    },
+  ];
+
+  if (insight.faqs.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${canonicalUrl}#faq`,
+      mainEntity: insight.faqs.map((faq) => ({
+        '@type': 'Question',
+        name: faq.question,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: faq.answer,
+        },
+      })),
+    });
+  }
+
+  return {
+    '@context': 'https://schema.org',
+    '@graph': graph,
+  };
+}
+
 function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -297,10 +434,14 @@ function escapeHtmlAttr(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
+function escapeJsonLdForHtml(data: Record<string, unknown>): string {
+  return JSON.stringify(data).replace(/</g, '\\u003c');
+}
+
 export function renderHeadTagsHtml(route: AppRoute): string {
   const meta = ROUTE_SEO[route];
   const canonicalUrl = getCanonicalUrl(route);
-  const jsonLd = JSON.stringify(buildStructuredData(route));
+  const jsonLd = escapeJsonLdForHtml(buildStructuredData(route));
 
   return [
     `<title>${escapeHtmlAttr(meta.title)}</title>`,
@@ -323,6 +464,37 @@ export function renderHeadTagsHtml(route: AppRoute): string {
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtmlAttr(meta.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtmlAttr(OG_IMAGE_URL)}" />`,
+    `<script id="pixaco-jsonld" type="application/ld+json">${jsonLd}</script>`,
+  ].join('\n    ');
+}
+
+export function renderInsightHeadTagsHtml(insight: InsightRecord): string {
+  const canonicalUrl = getInsightCanonicalUrl(insight.slug);
+  const fullTitle = `${insight.title} | Insights Pixaco`;
+  const jsonLd = escapeJsonLdForHtml(buildInsightStructuredData(insight));
+
+  return [
+    `<title>${escapeHtmlAttr(fullTitle)}</title>`,
+    `<meta name="description" content="${escapeHtmlAttr(insight.summary)}" />`,
+    `<meta name="robots" content="index, follow" />`,
+    `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<link rel="icon" type="image/svg+xml" href="/brand/pixaco-isotipo.svg" />`,
+    `<link rel="alternate" hreflang="es-VE" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<link rel="alternate" hreflang="es-ES" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<link rel="alternate" hreflang="x-default" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<meta property="og:type" content="article" />`,
+    `<meta property="og:site_name" content="${escapeHtmlAttr(SITE_NAME)}" />`,
+    `<meta property="og:locale" content="es_VE" />`,
+    `<meta property="og:locale:alternate" content="es_ES" />`,
+    `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(insight.summary)}" />`,
+    `<meta property="og:image" content="${escapeHtmlAttr(OG_IMAGE_URL)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtmlAttr(insight.title)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(fullTitle)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(insight.summary)}" />`,
     `<meta name="twitter:image" content="${escapeHtmlAttr(OG_IMAGE_URL)}" />`,
     `<script id="pixaco-jsonld" type="application/ld+json">${jsonLd}</script>`,
   ].join('\n    ');

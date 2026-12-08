@@ -32,7 +32,7 @@ La aplicación requiere conexión a MariaDB. Configura estas variables en `.env`
 | `MYSQL_PORT` | Puerto de MariaDB | `3306` |
 | `MYSQL_DATABASE` | Nombre de la base de datos | `pixaco` |
 | `MYSQL_USER` | Usuario de la base de datos | `pixaco_user` |
-| `MYSQL_PASSWORD` | Contraseña de la base de datos | `********` |
+| `MYSQL_PASSWORD` | Contraseña de la base de datos *(opcional si tu MySQL local no tiene)* | `********` |
 | `NODE_ENV` | Modo de ejecución en servidor | `production` |
 | `ADMIN_PASSCODE` | Contraseña fija para `/admin` *(si no se define, se configura la primera vez desde la UI de `/admin`)* | `mi-clave-segura` |
 | `MAIL_NOTIFY_TO` | Correo receptor de avisos de nuevos leads | `ingenieria@pixaco.dev` |
@@ -75,7 +75,7 @@ Asegúrate de **sí incluir**: `dist/`, `server/server.js`, `public/`, `package.
    - **Application root:** `pixaco-app` *(carpeta fuera de `public_html`)*
    - **Application URL:** `pixaco.dev`
    - **Application startup file:** `server/server.js`
-2. En **Environment variables**, agrega `NODE_ENV=production` y las variables `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER` y `MYSQL_PASSWORD`. Configura también, si aplica, `ADMIN_PASSCODE`, `MAIL_NOTIFY_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM`.
+2. En **Environment variables**, agrega `NODE_ENV=production` y las variables `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE` y `MYSQL_USER` (más `MYSQL_PASSWORD` si tu base tiene contraseña). Configura también, si aplica, `ADMIN_PASSCODE`, `MAIL_NOTIFY_TO`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `SMTP_FROM`.
 3. Guarda la aplicación.
 
 ### 4. Subir archivos y arrancar / actualizar

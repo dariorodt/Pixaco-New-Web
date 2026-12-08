@@ -5,14 +5,35 @@ import path from 'node:path';
 import express from 'express';
 import {
   addLeadNote,
+  createInsight,
   createLead,
+  createProject,
+  createTestimonial,
+  deleteInsight,
   deleteLead,
+  deleteProject,
+  deleteTestimonial,
+  getInsightById,
   getLeadById,
   getLeadStats,
+  getProjectById,
+  getPublicContent,
+  getPublishedInsightBySlug,
+  getTestimonialById,
   initializeDatabase,
+  isDuplicateKeyError,
+  listInsights,
   listLeads,
+  listProjects,
+  listPublishedInsightSlugs,
+  listTestimonials,
+  updateInsight,
   updateLeadStatus,
+  updateProject,
+  updateTestimonial,
+  VALID_INSIGHT_FORMATS,
   VALID_LEAD_STATUSES,
+  VALID_PROJECT_STATUSES,
   VALID_SERVICE_FOCUSES,
 } from './src/server/db.ts';
 import {
@@ -23,7 +44,15 @@ import {
   verifyAdminCredentials,
 } from './src/server/auth.ts';
 import { notifyNewLead } from './src/server/mailer.ts';
-import { DiscoveryBrief, LeadStatus, ServiceFocus } from './src/types.ts';
+import { renderInsightHeadTagsHtml, SITE_URL } from './src/seo/seoConfig.ts';
+import {
+  DiscoveryBrief,
+  FaqItem,
+  InsightFormat,
+  LeadStatus,
+  ProjectStatus,
+  ServiceFocus,
+} from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -31,7 +60,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json({ limit: '128kb' }));
 
 // Simple sliding-window in-memory rate limiter
 function createRateLimiter(maxRequests: number, windowMs: number) {
@@ -100,10 +129,161 @@ function sanitizeDiscoveryBrief(raw: unknown): DiscoveryBrief | null {
   };
 }
 
+function slugifyText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 140);
+}
+
+function parseValidatedSlug(raw: unknown, fallbackSource: string): string | null {
+  const base = cleanString(raw, 150) || fallbackSource;
+  const normalized = slugifyText(base);
+  if (!normalized || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+function sanitizeExternalHttpUrl(raw: unknown): string | null | 'invalid' {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'string') return 'invalid';
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return 'invalid';
+    }
+    return parsed.toString().slice(0, 380);
+  } catch {
+    return 'invalid';
+  }
+}
+
+function sanitizeFaqItems(raw: unknown): FaqItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: FaqItem[] = [];
+  for (const entry of raw.slice(0, 12)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const question = cleanString(obj.question, 260);
+    const answer = cleanString(obj.answer, 2000);
+    if (question && answer) {
+      items.push({ question, answer });
+    }
+  }
+  return items;
+}
+
+function sanitizeStackTags(raw: unknown): string[] {
+  if (typeof raw === 'string') {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 12)
+      .map((s) => s.slice(0, 48));
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 12)
+    .map((item) => item.trim().slice(0, 48));
+}
+
+function estimateReadingMinutes(body: string, explicit: unknown): number {
+  if (typeof explicit === 'number' && Number.isFinite(explicit)) {
+    return Math.min(60, Math.max(1, Math.round(explicit)));
+  }
+  const words = body.trim().split(/\s+/).filter(Boolean).length;
+  return Math.min(60, Math.max(1, Math.ceil(words / 180)));
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 // Health check
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'pixaco-backend' });
 });
+
+// Dynamic XML Sitemap (static routes + live published Insights)
+app.get(
+  '/sitemap.xml',
+  asyncRoute(async (_req, res) => {
+    const baseEntries = [
+      { loc: `${SITE_URL}/`, changefreq: 'weekly', priority: '1.0', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/desarrollo`, changefreq: 'monthly', priority: '0.9', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/ingenieria`, changefreq: 'monthly', priority: '0.9', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/consultoria`, changefreq: 'monthly', priority: '0.9', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/capacitacion`, changefreq: 'monthly', priority: '0.8', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/insights`, changefreq: 'weekly', priority: '0.85', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/proyectos`, changefreq: 'monthly', priority: '0.85', lastmod: '2026-12-08' },
+      { loc: `${SITE_URL}/contacto`, changefreq: 'monthly', priority: '0.8', lastmod: '2026-12-08' },
+    ];
+
+    const insightSlugs = await listPublishedInsightSlugs();
+    const insightEntries = insightSlugs.map((item) => ({
+      loc: `${SITE_URL}/insights/${item.slug}`,
+      changefreq: 'monthly',
+      priority: '0.75',
+      lastmod: (item.updatedAt || item.publishedAt || '2026-12-08').slice(0, 10),
+    }));
+
+    const urlsXml = [...baseEntries, ...insightEntries]
+      .map(
+        (entry) => `  <url>
+    <loc>${escapeXml(entry.loc)}</loc>
+    <lastmod>${escapeXml(entry.lastmod)}</lastmod>
+    <changefreq>${entry.changefreq}</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`
+      )
+      .join('\n');
+
+    res
+      .type('application/xml; charset=utf-8')
+      .send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`);
+  })
+);
+
+// Public published content (Testimonials, Insights, Projects)
+app.get(
+  '/api/content/public',
+  asyncRoute(async (_req, res) => {
+    const payload = await getPublicContent();
+    res.json(payload);
+  })
+);
+
+app.get(
+  '/api/insights/:slug',
+  asyncRoute(async (req, res) => {
+    const rawSlug = typeof req.params.slug === 'string' ? req.params.slug.trim().toLowerCase() : '';
+    if (!rawSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawSlug)) {
+      res.status(400).json({ error: 'Identificador de artículo inválido.' });
+      return;
+    }
+
+    const insight = await getPublishedInsightBySlug(rawSlug);
+    if (!insight) {
+      res.status(404).json({ error: 'Publicación no encontrada.' });
+      return;
+    }
+
+    res.json({ insight });
+  })
+);
 
 // Public lead submission endpoint
 app.post('/api/leads', publicLeadLimiter, async (req, res) => {
@@ -401,6 +581,398 @@ app.delete(
   })
 );
 
+// Protected Backoffice Content Routes (Insights, Projects, Testimonials)
+function parseAndValidateInsightBody(body: Record<string, unknown>) {
+  const title = cleanString(body.title, 200);
+  if (!title) return { error: 'El título de la publicación es obligatorio.' } as const;
+
+  const slug = parseValidatedSlug(body.slug, title);
+  if (!slug) {
+    return {
+      error: 'El slug debe contener solo letras minúsculas, números y guiones.',
+    } as const;
+  }
+
+  const summary = cleanString(body.summary, 600);
+  if (!summary) return { error: 'El resumen ejecutivo es obligatorio.' } as const;
+
+  const bodyText = cleanString(body.body, 25000);
+  if (!bodyText) return { error: 'El contenido técnico es obligatorio.' } as const;
+
+  const formatRaw = typeof body.format === 'string' ? body.format : 'articulo';
+  if (!VALID_INSIGHT_FORMATS.includes(formatRaw as InsightFormat)) {
+    return { error: 'Formato de publicación inválido.' } as const;
+  }
+
+  const serviceFocusRaw = cleanString(body.serviceFocus, 80);
+  if (
+    !serviceFocusRaw ||
+    !VALID_SERVICE_FOCUSES.includes(serviceFocusRaw as ServiceFocus)
+  ) {
+    return { error: 'Vertical asociada inválida.' } as const;
+  }
+
+  const faqs = formatRaw === 'articulo' ? sanitizeFaqItems(body.faqs) : [];
+  const readingTimeMinutes = estimateReadingMinutes(bodyText, body.readingTimeMinutes);
+  const published = body.published === true;
+
+  return {
+    data: {
+      slug,
+      title,
+      summary,
+      format: formatRaw as InsightFormat,
+      serviceFocus: serviceFocusRaw as ServiceFocus,
+      body: bodyText,
+      readingTimeMinutes,
+      faqs,
+      published,
+    },
+  } as const;
+}
+
+app.get(
+  '/api/admin/insights',
+  requireAdminAuth,
+  asyncRoute(async (_req, res) => {
+    const insights = await listInsights(false);
+    res.json({ insights });
+  })
+);
+
+app.post(
+  '/api/admin/insights',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const parsed = parseAndValidateInsightBody((req.body || {}) as Record<string, unknown>);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    try {
+      const insight = await createInsight(parsed.data);
+      res.status(201).json({ insight });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(409).json({
+          error: 'Ya existe otra publicación registrada con ese slug.',
+        });
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+app.put(
+  '/api/admin/insights/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de publicación inválido.' });
+      return;
+    }
+    const existing = await getInsightById(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Publicación no encontrada.' });
+      return;
+    }
+
+    const parsed = parseAndValidateInsightBody((req.body || {}) as Record<string, unknown>);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    try {
+      const insight = await updateInsight(id, parsed.data);
+      res.json({ insight });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(409).json({
+          error: 'Ya existe otra publicación registrada con ese slug.',
+        });
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+app.delete(
+  '/api/admin/insights/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de publicación inválido.' });
+      return;
+    }
+    const deleted = await deleteInsight(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Publicación no encontrada.' });
+      return;
+    }
+    res.json({ deleted: true });
+  })
+);
+
+function parseAndValidateProjectBody(body: Record<string, unknown>) {
+  const title = cleanString(body.title, 200);
+  if (!title) return { error: 'El nombre del proyecto o logro es obligatorio.' } as const;
+
+  const slug = parseValidatedSlug(body.slug, title);
+  if (!slug) {
+    return {
+      error: 'El slug debe contener solo letras minúsculas, números y guiones.',
+    } as const;
+  }
+
+  const serviceFocusRaw = cleanString(body.serviceFocus, 80);
+  if (
+    !serviceFocusRaw ||
+    !VALID_SERVICE_FOCUSES.includes(serviceFocusRaw as ServiceFocus)
+  ) {
+    return { error: 'Vertical asociada inválida.' } as const;
+  }
+
+  const statusRaw = typeof body.status === 'string' ? body.status : 'en_progreso';
+  if (!VALID_PROJECT_STATUSES.includes(statusRaw as ProjectStatus)) {
+    return { error: 'Estado del proyecto inválido.' } as const;
+  }
+
+  const challenge = cleanString(body.challenge, 1500);
+  if (!challenge) return { error: 'Describe el desafío o contexto técnico.' } as const;
+
+  const solution = cleanString(body.solution, 2000);
+  if (!solution) return { error: 'Describe la solución o arquitectura aplicada.' } as const;
+
+  const outcome = cleanString(body.outcome, 1200);
+  if (!outcome) return { error: 'Describe el logro o resultado esperado.' } as const;
+
+  const projectUrl = sanitizeExternalHttpUrl(body.projectUrl);
+  if (projectUrl === 'invalid') {
+    return {
+      error: 'El enlace público del proyecto debe ser una URL http:// o https:// válida.',
+    } as const;
+  }
+
+  const displayOrder =
+    typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)
+      ? Math.max(-999, Math.min(9999, Math.round(body.displayOrder)))
+      : 0;
+
+  return {
+    data: {
+      slug,
+      title,
+      clientLabel: cleanString(body.clientLabel, 140),
+      serviceFocus: serviceFocusRaw as ServiceFocus,
+      status: statusRaw as ProjectStatus,
+      challenge,
+      solution,
+      outcome,
+      stack: sanitizeStackTags(body.stack),
+      projectUrl,
+      published: body.published === true,
+      displayOrder,
+      completedAt:
+        statusRaw === 'terminado' ? cleanString(body.completedAt, 40) : null,
+    },
+  } as const;
+}
+
+app.get(
+  '/api/admin/projects',
+  requireAdminAuth,
+  asyncRoute(async (_req, res) => {
+    const projects = await listProjects(false);
+    res.json({ projects });
+  })
+);
+
+app.post(
+  '/api/admin/projects',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const parsed = parseAndValidateProjectBody((req.body || {}) as Record<string, unknown>);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    try {
+      const project = await createProject(parsed.data);
+      res.status(201).json({ project });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(409).json({ error: 'Ya existe un proyecto con ese slug.' });
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+app.put(
+  '/api/admin/projects/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de proyecto inválido.' });
+      return;
+    }
+    const existing = await getProjectById(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Proyecto no encontrado.' });
+      return;
+    }
+    const parsed = parseAndValidateProjectBody((req.body || {}) as Record<string, unknown>);
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    try {
+      const project = await updateProject(id, parsed.data);
+      res.json({ project });
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        res.status(409).json({ error: 'Ya existe un proyecto con ese slug.' });
+        return;
+      }
+      throw err;
+    }
+  })
+);
+
+app.delete(
+  '/api/admin/projects/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de proyecto inválido.' });
+      return;
+    }
+    const deleted = await deleteProject(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Proyecto no encontrado.' });
+      return;
+    }
+    res.json({ deleted: true });
+  })
+);
+
+function parseAndValidateTestimonialBody(body: Record<string, unknown>) {
+  const quote = cleanString(body.quote, 1200);
+  if (!quote) return { error: 'La cita o testimonio del cliente es obligatoria.' } as const;
+
+  const authorName = cleanString(body.authorName, 120);
+  if (!authorName) return { error: 'El nombre del cliente o contacto es obligatorio.' } as const;
+
+  const authorRole = cleanString(body.authorRole, 120);
+  if (!authorRole) return { error: 'El cargo del contacto es obligatorio.' } as const;
+
+  const company = cleanString(body.company, 150);
+  if (!company) return { error: 'La organización o empresa es obligatoria.' } as const;
+
+  const serviceFocusRaw = cleanString(body.serviceFocus, 80);
+  if (
+    !serviceFocusRaw ||
+    !VALID_SERVICE_FOCUSES.includes(serviceFocusRaw as ServiceFocus)
+  ) {
+    return { error: 'Vertical asociada inválida.' } as const;
+  }
+
+  const displayOrder =
+    typeof body.displayOrder === 'number' && Number.isFinite(body.displayOrder)
+      ? Math.max(-999, Math.min(9999, Math.round(body.displayOrder)))
+      : 0;
+
+  return {
+    data: {
+      quote,
+      impactMetric: cleanString(body.impactMetric, 150),
+      authorName,
+      authorRole,
+      company,
+      serviceFocus: serviceFocusRaw as ServiceFocus,
+      published: body.published === true,
+      displayOrder,
+    },
+  } as const;
+}
+
+app.get(
+  '/api/admin/testimonials',
+  requireAdminAuth,
+  asyncRoute(async (_req, res) => {
+    const testimonials = await listTestimonials(false);
+    res.json({ testimonials });
+  })
+);
+
+app.post(
+  '/api/admin/testimonials',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const parsed = parseAndValidateTestimonialBody(
+      (req.body || {}) as Record<string, unknown>
+    );
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const testimonial = await createTestimonial(parsed.data);
+    res.status(201).json({ testimonial });
+  })
+);
+
+app.put(
+  '/api/admin/testimonials/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de testimonio inválido.' });
+      return;
+    }
+    const existing = await getTestimonialById(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Testimonio no encontrado.' });
+      return;
+    }
+    const parsed = parseAndValidateTestimonialBody(
+      (req.body || {}) as Record<string, unknown>
+    );
+    if ('error' in parsed) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+    const testimonial = await updateTestimonial(id, parsed.data);
+    res.json({ testimonial });
+  })
+);
+
+app.delete(
+  '/api/admin/testimonials/:id',
+  requireAdminAuth,
+  asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Identificador de testimonio inválido.' });
+      return;
+    }
+    const deleted = await deleteTestimonial(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Testimonio no encontrado.' });
+      return;
+    }
+    res.json({ deleted: true });
+  })
+);
+
 // Reject unknown API endpoints explicitly
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint no encontrado.' });
@@ -488,7 +1060,29 @@ export class ErrorOverlay extends HTMLElement {}
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir, { index: false }));
 
-    app.get('*', (req, res) => {
+    app.get('*', async (req, res) => {
+      const insightMatch = req.path.match(/^\/insights\/([a-z0-9-]+)\/?$/i);
+      if (insightMatch) {
+        const slug = insightMatch[1].toLowerCase();
+        try {
+          const insight = await getPublishedInsightBySlug(slug);
+          const baseHtmlPath = fs.existsSync(path.join(distDir, 'insights', 'index.html'))
+            ? path.join(distDir, 'insights', 'index.html')
+            : path.join(distDir, 'index.html');
+          if (insight && fs.existsSync(baseHtmlPath)) {
+            const template = fs.readFileSync(baseHtmlPath, 'utf-8');
+            const injected = template.replace(
+              /<!--seo-head-start-->[\s\S]*?<!--seo-head-end-->/,
+              `<!--seo-head-start-->\n    ${renderInsightHeadTagsHtml(insight)}\n    <!--seo-head-end-->`
+            );
+            res.type('text/html; charset=utf-8').send(injected);
+            return;
+          }
+        } catch (err) {
+          console.error('[pixaco-server] Insight SEO head injection failed:', err);
+        }
+      }
+
       const requestPath = (req.path || '/').replace(/^\/+|\/+$/g, '');
       const candidate = requestPath
         ? path.resolve(distDir, requestPath, 'index.html')
@@ -506,8 +1100,9 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  httpServer.listen(PORT, 'localhost', () => {
-    console.log(`[pixaco-server] Listening on http://localhost:${PORT} (${IS_PROD ? 'production' : 'development'})`);
+  const host = process.env.HOST || '0.0.0.0';
+  httpServer.listen(PORT, host, () => {
+    console.log(`[pixaco-server] Listening on http://${host}:${PORT} (${IS_PROD ? 'production' : 'development'})`);
   });
 }
 

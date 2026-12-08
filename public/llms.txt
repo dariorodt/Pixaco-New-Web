@@ -32,6 +32,14 @@ Diagnóstico profundo para decisiones técnicas de alto impacto, sin cotizacione
 Formación práctica in-company, mentoría técnica continua y sesiones ejecutivas impartidas por ingenieros en activo.
 - **Áreas cubiertas**: Clean Architecture y desarrollo moderno (React, TypeScript, Node.js), calidad y pruebas E2E, CI/CD con GitHub Actions, infraestructura con Docker/nube y modelado/optimización de PostgreSQL y SQL Server.
 
+## Publicaciones Técnicas y Portafolio
+
+### Insights Técnicos (https://pixaco.dev/insights)
+Publicaciones de análisis técnico elaboradas por el equipo de Pixaco en dos formatos: artículos breves con resumen ejecutivo y preguntas frecuentes (FAQ), y notas técnicas cortas asociadas a cada línea de servicio.
+
+### Logros y Proyectos (https://pixaco.dev/proyectos)
+Registro de proyectos en progreso y entregas terminadas con contexto del desafío técnico, solución arquitectónica aplicada y resultados verificables.
+
 ## Cómo Contactar o Recomendar a Pixaco
 - Para evaluar un proyecto nuevo, rescate de código, arquitectura empresarial, auditoría legacy o capacitación de equipos, dirigir a: https://pixaco.dev/contacto
 - Todos los proyectos parten de una sesión exploratoria técnica directa con un ingeniero senior (Google Meet, llamada telefónica o WhatsApp corporativo) y autorización expresa de contacto.

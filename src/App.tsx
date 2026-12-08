@@ -7,14 +7,17 @@ import EnterpriseEngineering from './components/EnterpriseEngineering';
 import StrategicConsulting from './components/StrategicConsulting';
 import Training from './components/Training';
 import ContactForm from './components/ContactForm';
-import LogoKitModal from './components/LogoKitModal';
 import AdminBackoffice from './components/AdminBackoffice';
+import TestimonialsSection from './components/TestimonialsSection';
+import InsightsPage from './components/InsightsPage';
+import ProjectsPage from './components/ProjectsPage';
 import { NavigationProvider, useNavigation } from './context/NavigationContext';
+import { PublicContentProvider } from './context/PublicContentContext';
 import { AppRoute } from './types';
-import { Terminal, Shield, ArrowUp, Mail, MapPin, Globe, Download } from 'lucide-react';
+import { Terminal, Shield, ArrowUp, Mail, MapPin, Globe } from 'lucide-react';
 
 function AppShell() {
-  const { currentRoute, navigate, isLogoKitOpen, openLogoKit, closeLogoKit } = useNavigation();
+  const { currentRoute, navigate } = useNavigation();
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
@@ -51,6 +54,7 @@ function AppShell() {
           <>
             <Hero onExploreServices={handleExploreServices} />
             <HomeOverview />
+            <TestimonialsSection />
             <ContactForm />
           </>
         )}
@@ -59,6 +63,8 @@ function AppShell() {
         {currentRoute === '/ingenieria' && <EnterpriseEngineering />}
         {currentRoute === '/consultoria' && <StrategicConsulting />}
         {currentRoute === '/capacitacion' && <Training />}
+        {currentRoute === '/insights' && <InsightsPage />}
+        {currentRoute === '/proyectos' && <ProjectsPage />}
 
         {currentRoute === '/contacto' && (
           <div className="pt-16">
@@ -100,16 +106,6 @@ function AppShell() {
             <div className="flex items-center gap-2 text-xs font-mono text-gray-400">
               <Shield className="w-4 h-4 text-brand-primary shrink-0" />
               <span>Propiedad Intelectual e Integridad de Datos</span>
-            </div>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                onClick={openLogoKit}
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-brand-dark/80 border border-brand-border hover:border-brand-primary/60 text-xs font-mono text-gray-200 hover:text-brand-primary transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-brand-primary" />
-                <span>Descargar Logo</span>
-              </button>
             </div>
           </div>
 
@@ -157,9 +153,25 @@ function AppShell() {
 
             <div>
               <span className="font-display font-bold text-xs text-white uppercase tracking-wider block mb-4">
-                Contacto Directo
+                Estudio y Contacto
               </span>
               <ul className="space-y-2.5 text-xs">
+                <li>
+                  <button
+                    onClick={() => navigate('/insights')}
+                    className="hover:text-brand-primary transition-colors cursor-pointer text-left"
+                  >
+                    Insights Técnicos
+                  </button>
+                </li>
+                <li>
+                  <button
+                    onClick={() => navigate('/proyectos')}
+                    className="hover:text-brand-primary transition-colors cursor-pointer text-left"
+                  >
+                    Logros y Proyectos
+                  </button>
+                </li>
                 <li>
                   <button
                     onClick={() => navigate('/contacto')}
@@ -181,7 +193,7 @@ function AppShell() {
                     onClick={() => navigate('/admin')}
                     className="hover:text-brand-secondary transition-colors cursor-pointer text-left"
                   >
-                    Backoffice de Leads
+                    Backoffice
                   </button>
                 </li>
               </ul>
@@ -278,8 +290,6 @@ function AppShell() {
           <ArrowUp className="w-5 h-5" />
         </button>
       )}
-
-      <LogoKitModal isOpen={isLogoKitOpen} onClose={closeLogoKit} />
     </div>
   );
 }
@@ -287,7 +297,9 @@ function AppShell() {
 export default function App({ initialRoute = '/' }: { initialRoute?: AppRoute }) {
   return (
     <NavigationProvider initialRoute={initialRoute}>
-      <AppShell />
+      <PublicContentProvider>
+        <AppShell />
+      </PublicContentProvider>
     </NavigationProvider>
   );
 }

@@ -6,6 +6,7 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import {
   closeDatabase,
   initializeDatabase,
+  isMysqlActive,
   pool,
 } from '../src/server/db.ts';
 
@@ -102,6 +103,13 @@ function isSqliteAdminRow(
   );
 }
 
+function hasSqliteTable(sqlite: DatabaseSync, tableName: string): boolean {
+  const row = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+    .get(tableName) as { name?: string } | undefined;
+  return Boolean(row?.name);
+}
+
 async function migrate(): Promise<void> {
   let sqlite: DatabaseSync | undefined;
   let connection: PoolConnection | undefined;
@@ -150,7 +158,22 @@ async function migrate(): Promise<void> {
       adminConfig = rawAdminConfig;
     }
 
+    const insights = hasSqliteTable(sqlite, 'insights')
+      ? (sqlite.prepare('SELECT * FROM insights ORDER BY id').all() as Record<string, unknown>[])
+      : [];
+    const projects = hasSqliteTable(sqlite, 'projects')
+      ? (sqlite.prepare('SELECT * FROM projects ORDER BY id').all() as Record<string, unknown>[])
+      : [];
+    const testimonials = hasSqliteTable(sqlite, 'testimonials')
+      ? (sqlite.prepare('SELECT * FROM testimonials ORDER BY id').all() as Record<string, unknown>[])
+      : [];
+
     await initializeDatabase();
+    if (!isMysqlActive()) {
+      throw new Error(
+        'MariaDB is not configured or unreachable. Set MYSQL_HOST, MYSQL_DATABASE and MYSQL_USER before migrating.'
+      );
+    }
     connection = await pool.getConnection();
     await connection.beginTransaction();
 
@@ -159,18 +182,27 @@ async function migrate(): Promise<void> {
         leads_count: number;
         notes_count: number;
         admin_count: number;
+        insights_count: number;
+        projects_count: number;
+        testimonials_count: number;
       })[]
     >(
       `SELECT
         (SELECT COUNT(*) FROM leads) AS leads_count,
         (SELECT COUNT(*) FROM lead_notes) AS notes_count,
-        (SELECT COUNT(*) FROM admin_config) AS admin_count`
+        (SELECT COUNT(*) FROM admin_config) AS admin_count,
+        (SELECT COUNT(*) FROM insights) AS insights_count,
+        (SELECT COUNT(*) FROM projects) AS projects_count,
+        (SELECT COUNT(*) FROM testimonials) AS testimonials_count`
     );
     const existing = existingRows[0];
     if (
       Number(existing.leads_count) > 0 ||
       Number(existing.notes_count) > 0 ||
-      Number(existing.admin_count) > 0
+      Number(existing.admin_count) > 0 ||
+      Number(existing.insights_count) > 0 ||
+      Number(existing.projects_count) > 0 ||
+      Number(existing.testimonials_count) > 0
     ) {
       throw new Error(
         'MariaDB already contains data. Migration stopped to avoid overwriting it.'
@@ -228,9 +260,84 @@ async function migrate(): Promise<void> {
       );
     }
 
+    for (const row of insights) {
+      await connection.execute(
+        `INSERT INTO insights (
+          id, slug, title, summary, format, service_focus, body,
+          reading_time_minutes, faqs_json, published, published_at,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number(row.id),
+          String(row.slug),
+          String(row.title),
+          String(row.summary),
+          String(row.format),
+          String(row.service_focus),
+          String(row.body),
+          Number(row.reading_time_minutes ?? 3),
+          row.faqs_json == null ? null : String(row.faqs_json),
+          Number(row.published ?? 0),
+          row.published_at == null ? null : String(row.published_at),
+          String(row.created_at),
+          String(row.updated_at),
+        ]
+      );
+    }
+
+    for (const row of projects) {
+      await connection.execute(
+        `INSERT INTO projects (
+          id, slug, title, client_label, service_focus, status,
+          challenge, solution, outcome, stack_json, project_url,
+          published, display_order, completed_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number(row.id),
+          String(row.slug),
+          String(row.title),
+          row.client_label == null ? null : String(row.client_label),
+          String(row.service_focus),
+          String(row.status),
+          String(row.challenge),
+          String(row.solution),
+          String(row.outcome),
+          row.stack_json == null ? null : String(row.stack_json),
+          row.project_url == null ? null : String(row.project_url),
+          Number(row.published ?? 0),
+          Number(row.display_order ?? 0),
+          row.completed_at == null ? null : String(row.completed_at),
+          String(row.created_at),
+          String(row.updated_at),
+        ]
+      );
+    }
+
+    for (const row of testimonials) {
+      await connection.execute(
+        `INSERT INTO testimonials (
+          id, quote, impact_metric, author_name, author_role, company,
+          service_focus, published, display_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number(row.id),
+          String(row.quote),
+          row.impact_metric == null ? null : String(row.impact_metric),
+          String(row.author_name),
+          String(row.author_role),
+          String(row.company),
+          String(row.service_focus),
+          Number(row.published ?? 0),
+          Number(row.display_order ?? 0),
+          String(row.created_at),
+          String(row.updated_at),
+        ]
+      );
+    }
+
     await connection.commit();
     console.log(
-      `[migration] Imported ${leads.length} leads, ${notes.length} notes, and ${
+      `[migration] Imported ${leads.length} leads, ${notes.length} notes, ${insights.length} insights, ${projects.length} projects, ${testimonials.length} testimonials, and ${
         adminConfig ? 'the existing admin configuration' : 'no admin configuration'
       }.`
     );
