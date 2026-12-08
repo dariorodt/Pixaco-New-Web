@@ -130,7 +130,12 @@ export async function notifyNewLead(lead: LeadRecord): Promise<EmailDispatchResu
         subject: `Confirmación de solicitud ${lead.referenceCode} — Pixaco Software Studio`,
         text: `Hola ${lead.name},\n\nHemos recibido correctamente tu solicitud (${lead.referenceCode}) para ${lead.serviceFocus}.\nUn ingeniero senior de Pixaco revisará el contexto técnico y se pondrá en contacto en menos de 24 horas hábiles.\n\nPixaco Software Studio\ningenieria@pixaco.dev`,
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        console.error(
+          `[mailer] Failed to send lead confirmation for ${lead.referenceCode}:`,
+          error
+        );
+      });
 
     return { status: 'sent', provider: 'smtp' };
   } catch {

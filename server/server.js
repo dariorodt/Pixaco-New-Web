@@ -535,7 +535,12 @@ Un ingeniero senior de Pixaco revisar\xE1 el contexto t\xE9cnico y se pondr\xE1 
 
 Pixaco Software Studio
 ingenieria@pixaco.dev`
-    }).catch(() => void 0);
+    }).catch((error) => {
+      console.error(
+        `[mailer] Failed to send lead confirmation for ${lead.referenceCode}:`,
+        error
+      );
+    });
     return { status: "sent", provider: "smtp" };
   } catch {
     return { status: "failed", provider: "smtp" };
